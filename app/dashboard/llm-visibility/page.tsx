@@ -11,11 +11,14 @@ import {
   mergeComparisonData,
 } from '@/lib/date-utils';
 import { resolveFilterParams } from '@/lib/filter-prefs';
-import LLMDetailViewer from '@/components/dashboard/LLMDetailViewer';
+import LLMVisibilityWorkspace, {
+  EnrichedCronRunLog,
+} from '@/components/dashboard/LLMVisibilityWorkspace';
 import LLMQuestionAndRegionManager from '@/components/dashboard/LLMQuestionAndRegionManager';
 import { DEFAULT_CLIENT_ID, getActiveClientConfig } from '@/lib/clients';
 import { getSessionClientAccess } from '@/lib/client-auth';
 import { getLLMBudgetConfig } from '@/lib/ai-harness/settings';
+import { computeAllRunDeltas } from '@/lib/ai-harness/changes';
 import { Suspense } from 'react';
 
 export const dynamic = 'force-dynamic';
@@ -38,7 +41,7 @@ export default async function LLMVisibility({
   ]);
 
   const isAdmin = access.isAdmin;
-  const canRunFollowUp = access.canRunInteractiveAI;
+  const canRunInteractiveAI = access.canRunInteractiveAI;
 
   const llmConfig = await getLLMBudgetConfig(activeClient.id);
 
@@ -144,14 +147,14 @@ export default async function LLMVisibility({
   const avgClaude = count > 0 ? (totalClaude / count).toFixed(1) + '%' : '0%';
   const avgGemini = count > 0 ? (totalGemini / count).toFixed(1) + '%' : '0%';
 
-  // Fetch detailed cron run logs from Firestore for activeClient
-  let cronRunLogs: any[] = [];
+  // Fetch detailed cron run logs from Firestore for activeClient (including saved aiSummary)
+  let cronRunLogs: EnrichedCronRunLog[] = [];
   if (adminDb && adminDb.collection) {
     try {
       const logsSnap = await adminDb
         .collection('cron_logs')
         .orderBy('startTime', 'desc')
-        .limit(40)
+        .limit(60)
         .get();
 
       cronRunLogs = logsSnap.docs
@@ -165,15 +168,19 @@ export default async function LLMVisibility({
             chatgpt_score: d.chatgpt_score || 0,
             claude_score: d.claude_score || 0,
             gemini_score: d.gemini_score || 0,
+            aiSummary: d.aiSummary || null,
             logs: d.logs || [],
           };
         })
         .filter((r: any) => r.clientId === activeClient.id)
-        .slice(0, 20);
+        .slice(0, 25);
     } catch (e) {
       console.error('Error fetching cron_logs:', e);
     }
   }
+
+  // Compute mention & rank-order changes across repeated questions for every run
+  const deltasByRunId = computeAllRunDeltas(cronRunLogs);
 
   const exportPrefix = activeClient.name.replace(/[^a-zA-Z0-9]+/g, '_');
 
@@ -185,7 +192,7 @@ export default async function LLMVisibility({
             LLM Recommendation Engine — {activeClient.name}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500">
-            Live tracking, regional rotation, custom questions, and AI follow-ups across ChatGPT, Claude, and Gemini
+            AI executive summaries, recommended actions, ranking change tracking, and daily Q&amp;A audit trail across ChatGPT, Claude, and Gemini
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -226,12 +233,13 @@ export default async function LLMVisibility({
         />
       </div>
 
-      {/* Interactive LLM Questions & Answers Audit Trail (with "Ask Why Not Included" follow-ups) */}
-      <LLMDetailViewer
+      {/* Tabbed AI Summary & Changes + Daily Q&A Audit Trail */}
+      <LLMVisibilityWorkspace
         runs={cronRunLogs}
+        deltasByRunId={deltasByRunId}
         clientId={activeClient.id}
         clientName={activeClient.name}
-        canRunFollowUp={canRunFollowUp}
+        canRunInteractiveAI={canRunInteractiveAI}
       />
 
       {/* Questions Manager, Regional Rotation Queue & AI Question Recommender */}

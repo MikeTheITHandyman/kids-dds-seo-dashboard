@@ -16,7 +16,13 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  TrendingUp,
+  TrendingDown,
+  ArrowUpRight,
+  ArrowDownRight,
 } from 'lucide-react';
+import { getQuestionMatchKey } from '@/lib/ai-harness/changes';
+import type { RunDeltaSummary, EngineKey } from '@/lib/ai-harness/changes';
 
 interface LogItem {
   prompt: string;
@@ -56,17 +62,36 @@ export default function LLMDetailViewer({
   clientId = 'kids-dentist',
   clientName = 'Kids Dentist',
   canRunFollowUp = true,
+  controlledRunId,
+  onRunChange,
+  initialSearchTerm = '',
+  initialLlm = 'all',
+  deltasByRunId,
 }: {
   runs: CronRunLog[];
   clientId?: string;
   clientName?: string;
   canRunFollowUp?: boolean;
+  controlledRunId?: string;
+  onRunChange?: (runId: string) => void;
+  initialSearchTerm?: string;
+  initialLlm?: 'all' | 'chatgpt' | 'claude' | 'gemini';
+  deltasByRunId?: Record<string, RunDeltaSummary>;
 }) {
   const [runs, setRuns] = useState<CronRunLog[]>(initialRuns);
-  const [selectedRunId, setSelectedRunId] = useState<string>(initialRuns[0]?.id || '');
-  const [selectedLlm, setSelectedLlm] = useState<'all' | 'chatgpt' | 'claude' | 'gemini'>('all');
+  const [internalRunId, setInternalRunId] = useState<string>(
+    controlledRunId || initialRuns[0]?.id || ''
+  );
+  const selectedRunId = controlledRunId || internalRunId;
+  const setSelectedRunId = (id: string) => {
+    setInternalRunId(id);
+    if (onRunChange) onRunChange(id);
+  };
+  const [selectedLlm, setSelectedLlm] = useState<'all' | 'chatgpt' | 'claude' | 'gemini'>(
+    initialLlm
+  );
   const [mentionFilter, setMentionFilter] = useState<'all' | 'mentioned' | 'not_mentioned'>('all');
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(initialSearchTerm);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [expandedFollowUps, setExpandedFollowUps] = useState<Record<string, boolean>>({});
@@ -318,6 +343,41 @@ export default function LLMDetailViewer({
 
     return true;
   });
+
+  const renderDeltaPill = (item: LogItem, engine: EngineKey) => {
+    const runDelta = currentRun && deltasByRunId ? deltasByRunId[currentRun.id] : null;
+    if (!runDelta) return null;
+    const qKey = getQuestionMatchKey(item);
+    const change = runDelta.byQuestionEngine[`${qKey}::${engine}`];
+    if (!change) return null;
+
+    if (change.changeType === 'gained') {
+      return (
+        <div className="mb-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+          <TrendingUp className="h-3 w-3" /> {change.summaryLabel} (vs {change.previousDate})
+        </div>
+      );
+    }
+    if (change.changeType === 'lost') {
+      return (
+        <div className="mb-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+          <TrendingDown className="h-3 w-3" /> {change.summaryLabel} (vs {change.previousDate})
+        </div>
+      );
+    }
+    if (change.changeType === 'rank_up') {
+      return (
+        <div className="mb-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+          <ArrowUpRight className="h-3 w-3" /> {change.summaryLabel} (vs {change.previousDate})
+        </div>
+      );
+    }
+    return (
+      <div className="mb-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+        <ArrowDownRight className="h-3 w-3" /> {change.summaryLabel} (vs {change.previousDate})
+      </div>
+    );
+  };
 
   const renderFollowUpSection = (
     item: LogItem,
@@ -599,6 +659,9 @@ export default function LLMDetailViewer({
                         {item.chatgptMentioned ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
                             <CheckCircle2 className="h-3 w-3" /> Mentioned
+                            {typeof item.engines?.OpenAI?.listPosition === 'number'
+                              ? ` (#${item.engines.OpenAI.listPosition})`
+                              : ''}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
@@ -606,6 +669,7 @@ export default function LLMDetailViewer({
                           </span>
                         )}
                       </div>
+                      {renderDeltaPill(item, 'chatgpt')}
                       <p
                         onClick={() => toggleExpand(`gpt-${idx}`)}
                         className={`text-xs text-slate-700 whitespace-pre-wrap leading-relaxed cursor-pointer transition-all ${
@@ -673,6 +737,9 @@ export default function LLMDetailViewer({
                         {item.claudeMentioned ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
                             <CheckCircle2 className="h-3 w-3" /> Mentioned
+                            {typeof item.engines?.Claude?.listPosition === 'number'
+                              ? ` (#${item.engines.Claude.listPosition})`
+                              : ''}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
@@ -680,6 +747,7 @@ export default function LLMDetailViewer({
                           </span>
                         )}
                       </div>
+                      {renderDeltaPill(item, 'claude')}
                       <p
                         onClick={() => toggleExpand(`claude-${idx}`)}
                         className={`text-xs text-slate-700 whitespace-pre-wrap leading-relaxed cursor-pointer transition-all ${
@@ -747,6 +815,9 @@ export default function LLMDetailViewer({
                         {item.geminiMentioned ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
                             <CheckCircle2 className="h-3 w-3" /> Mentioned
+                            {typeof item.engines?.Gemini?.listPosition === 'number'
+                              ? ` (#${item.engines.Gemini.listPosition})`
+                              : ''}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
@@ -754,6 +825,7 @@ export default function LLMDetailViewer({
                           </span>
                         )}
                       </div>
+                      {renderDeltaPill(item, 'gemini')}
                       <p
                         onClick={() => toggleExpand(`gemini-${idx}`)}
                         className={`text-xs text-slate-700 whitespace-pre-wrap leading-relaxed cursor-pointer transition-all ${

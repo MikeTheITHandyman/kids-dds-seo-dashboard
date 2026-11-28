@@ -3,6 +3,7 @@ import { adminDb } from '@/lib/firebase-admin';
 import { detectBrandMention } from '@/lib/ai-harness/detector';
 import { analyzeCitations } from '@/lib/ai-harness/citations';
 import { runPreflightChecks } from '@/lib/ai-harness/preflight';
+import { generateRunAISummary } from '@/lib/ai-harness/summarizer';
 import { acquireRunLock, releaseRunLock } from '@/lib/ai-harness/lock';
 import { HarnessRow, computeHash, saveRunOutputs } from '@/lib/ai-harness/export';
 import {
@@ -348,6 +349,19 @@ export async function GET(request: Request) {
 
     saveRunOutputs(dateStr, runRows);
 
+    // Auto-generate 1 low-cost AI executive summary + recommended actions for all 3 LLMs (using client's own key)
+    let aiSummary: any = null;
+    if (!isDryRun && dashboardLogs.length > 0) {
+      try {
+        const sumRes = await generateRunAISummary(client, dashboardLogs);
+        if (sumRes.summary) {
+          aiSummary = sumRes.summary;
+        }
+      } catch (sumErr) {
+        console.error('Non-fatal error auto-generating run AI summary:', sumErr);
+      }
+    }
+
     // Save to Firebase Firestore
     if (adminDb && adminDb.collection && !isDryRun) {
       try {
@@ -378,6 +392,7 @@ export async function GET(request: Request) {
           engineTotals,
           engineSuccesses,
           criticalErrors,
+          ...(aiSummary ? { aiSummary } : {}),
           logs: dashboardLogs,
         });
 
