@@ -1,9 +1,9 @@
 import { adminDb } from '@/lib/firebase-admin';
-import { auth } from '@/auth';
 import UserManager, { DashboardUser } from '@/components/dashboard/UserManager';
 import LLMBudgetSettings, { MasteredQuestionSummary } from '@/components/dashboard/LLMBudgetSettings';
 import LLMQuestionAndRegionManager from '@/components/dashboard/LLMQuestionAndRegionManager';
 import ClientManager from '@/components/dashboard/ClientManager';
+import ClientLLMKeysManager from '@/components/dashboard/ClientLLMKeysManager';
 import { getLLMBudgetConfig, loadQuestionStateMap } from '@/lib/ai-harness/settings';
 import {
   DEFAULT_CLIENT_ID,
@@ -11,20 +11,26 @@ import {
   getAllClients,
   isSuperAdminEmail,
 } from '@/lib/clients';
+import { getSessionClientAccess } from '@/lib/client-auth';
+import { getClientLLMKeysStatus } from '@/lib/client-secrets';
 
 export const dynamic = 'force-dynamic';
 
 export default async function Settings() {
-  const [session, activeClient, allClients] = await Promise.all([
-    auth(),
+  const [access, activeClient, allClients] = await Promise.all([
+    getSessionClientAccess(),
     getActiveClientConfig(),
     getAllClients(),
   ]);
 
-  const currentEmail = session?.user?.email?.toLowerCase().trim() || '';
-  const currentRole = (session?.user as any)?.role || 'ANALYST';
-  const isSuperAdmin = currentRole === 'SUPER_ADMIN' || isSuperAdminEmail(currentEmail);
-  const isAdmin = isSuperAdmin || currentRole === 'ADMIN';
+  const currentEmail = access.email;
+  const isSuperAdmin = access.isSuperAdmin;
+  const isAdmin = access.isAdmin;
+
+  const visibleClients =
+    isSuperAdmin || access.allowedClientIds === null
+      ? allClients
+      : allClients.filter(c => access.allowedClientIds!.includes(c.id));
 
   let users: DashboardUser[] = [];
 
@@ -72,9 +78,10 @@ export default async function Settings() {
     }
   }
 
-  const [llmConfig, questionStateMap] = await Promise.all([
+  const [llmConfig, questionStateMap, llmKeysStatus] = await Promise.all([
     getLLMBudgetConfig(activeClient.id),
     loadQuestionStateMap(activeClient.id),
+    getClientLLMKeysStatus(activeClient.id),
   ]);
 
   const allTrackedQuestions = Object.values(questionStateMap);
@@ -94,20 +101,28 @@ export default async function Settings() {
           Settings, Clients &amp; Team Access
         </h1>
         <p className="text-sm sm:text-base text-slate-500">
-          Manage client profiles, Google Analytics &amp; Search Console integrations, LLM target questions, regional rotation, and authorized team users
+          Manage client profiles, Google Analytics &amp; Search Console integrations, per-client LLM API keys, target questions, regional rotation, and authorized team users
         </p>
       </div>
 
       {/* 1. Client Profile, GA4 / GSC Integrations & Multi-Client Creator */}
       <ClientManager
         activeClient={activeClient}
-        allClients={allClients}
+        allClients={visibleClients}
         isSuperAdmin={isSuperAdmin}
         isAdmin={isAdmin}
         serviceAccountEmail={process.env.FIREBASE_CLIENT_EMAIL || null}
       />
 
-      {/* 2. AI Visibility Schedule, Credit Budget & Auto Follow-Up Toggle */}
+      {/* 2. Per-Client LLM API Keys (BYOK) & Billing Isolation */}
+      <ClientLLMKeysManager
+        clientId={activeClient.id}
+        clientName={activeClient.name}
+        initialStatus={llmKeysStatus}
+        isAdmin={isAdmin}
+      />
+
+      {/* 3. AI Visibility Schedule, Credit Budget & Auto Follow-Up Toggle */}
       <LLMBudgetSettings
         initialConfig={llmConfig}
         totalTracked={allTrackedQuestions.length}
@@ -117,7 +132,7 @@ export default async function Settings() {
         clientName={activeClient.name}
       />
 
-      {/* 3. Custom Questions, Regional Rotation Queue & AI Question Recommender */}
+      {/* 4. Custom Questions, Regional Rotation Queue & AI Question Recommender */}
       <LLMQuestionAndRegionManager
         client={activeClient}
         currentRegionIndex={llmConfig.currentRegionIndex ?? activeClient.currentRegionIndex ?? 0}
@@ -127,7 +142,7 @@ export default async function Settings() {
         isAdmin={isAdmin}
       />
 
-      {/* 4. Team Access & Super Admin / Client Admin Role Manager */}
+      {/* 5. Team Access & Super Admin / Client Admin Role Manager */}
       <UserManager
         initialUsers={users}
         isAdmin={isAdmin}
@@ -135,7 +150,7 @@ export default async function Settings() {
         currentUserEmail={currentEmail}
         activeClientId={activeClient.id}
         activeClientName={activeClient.name}
-        allClients={allClients}
+        allClients={visibleClients}
       />
     </div>
   );

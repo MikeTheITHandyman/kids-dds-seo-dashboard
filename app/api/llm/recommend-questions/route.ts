@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getActiveClientId, getClientConfig } from '@/lib/clients';
 import { canAccessClient, getSessionClientAccess } from '@/lib/client-auth';
-import { geminiEngine } from '@/lib/ai-harness/engines/gemini';
-import { openaiEngine } from '@/lib/ai-harness/engines/openai';
-import { claudeEngine } from '@/lib/ai-harness/engines/claude';
+import { getClientEngines } from '@/lib/ai-harness/preflight';
 
 export const maxDuration = 60;
 
@@ -69,11 +67,16 @@ export async function POST(request: Request) {
       .filter(Boolean)
       .join('\n');
 
-    // Choose first configured engine (Gemini -> OpenAI -> Claude)
-    const engines = [geminiEngine, openaiEngine, claudeEngine].filter(e => e.isConfigured());
+    // Choose first configured engine for THIS client (Gemini -> OpenAI -> Claude)
+    const clientEngines = await getClientEngines(clientId);
+    const engines = [clientEngines.gemini, clientEngines.openai, clientEngines.claude].filter(e =>
+      e.isConfigured()
+    );
     if (engines.length === 0) {
       return NextResponse.json(
-        { error: 'No AI engine API keys (GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY) are configured.' },
+        {
+          error: `No AI engine API keys are configured for ${client.name}. Add this client's OpenAI, Claude, or Gemini API key in Settings & Clients.`,
+        },
         { status: 400 }
       );
     }

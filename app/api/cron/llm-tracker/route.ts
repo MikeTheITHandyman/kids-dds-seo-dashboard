@@ -89,19 +89,21 @@ export async function GET(request: Request) {
   }
 
   try {
-    // 1. Preflight check
-    const preflight = await runPreflightChecks();
+    // 1. Preflight check using ONLY this client's configured API keys
+    const preflight = await runPreflightChecks(clientId);
     const activeEngines = preflight.activeEngines;
 
     if (activeEngines.length === 0) {
       return NextResponse.json(
         {
           success: false,
-          error: 'No active AI search engines passed preflight',
+          error:
+            preflight.alertMessage ||
+            `No active AI search engines configured for ${client.name}. Add this client's OpenAI, Claude, or Gemini API keys in Settings & Clients.`,
           abortedEngines: preflight.abortedEngines,
           alertMessage: preflight.alertMessage,
         },
-        { status: 502 }
+        { status: 400 }
       );
     }
 

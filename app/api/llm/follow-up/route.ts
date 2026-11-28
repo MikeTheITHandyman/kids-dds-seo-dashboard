@@ -3,9 +3,8 @@ import { adminDb } from '@/lib/firebase-admin';
 import { DEFAULT_CLIENT_ID, getActiveClientId, getClientConfig } from '@/lib/clients';
 import { canAccessClient, getSessionClientAccess } from '@/lib/client-auth';
 import { buildWhyNotMentionedPrompt } from '@/lib/ai-harness/settings';
-import { openaiEngine } from '@/lib/ai-harness/engines/openai';
-import { claudeEngine } from '@/lib/ai-harness/engines/claude';
-import { geminiEngine } from '@/lib/ai-harness/engines/gemini';
+import { getClientEngines } from '@/lib/ai-harness/preflight';
+import type { EngineClient } from '@/lib/ai-harness/engines/types';
 
 export const maxDuration = 60;
 
@@ -48,12 +47,13 @@ export async function POST(request: Request) {
     }
 
     const client = await getClientConfig(clientId);
+    const clientEngines = await getClientEngines(clientId);
 
-    const engineMap: Record<string, typeof openaiEngine> = {
-      chatgpt: openaiEngine,
-      openai: openaiEngine,
-      claude: claudeEngine,
-      gemini: geminiEngine,
+    const engineMap: Record<string, EngineClient> = {
+      chatgpt: clientEngines.openai,
+      openai: clientEngines.openai,
+      claude: clientEngines.claude,
+      gemini: clientEngines.gemini,
     };
 
     const selectedEngine = engineMap[String(engineKey).toLowerCase()];
@@ -63,7 +63,9 @@ export async function POST(request: Request) {
 
     if (!selectedEngine.isConfigured()) {
       return NextResponse.json(
-        { error: `${selectedEngine.name} API key is not configured in environment` },
+        {
+          error: `${selectedEngine.name} API key is not configured for ${client.name}. Add this client's own API key in Settings & Clients.`,
+        },
         { status: 400 }
       );
     }
