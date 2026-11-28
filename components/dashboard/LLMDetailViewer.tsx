@@ -55,10 +55,12 @@ export default function LLMDetailViewer({
   runs: initialRuns,
   clientId = 'kids-dentist',
   clientName = 'Kids Dentist',
+  canRunFollowUp = true,
 }: {
   runs: CronRunLog[];
   clientId?: string;
   clientName?: string;
+  canRunFollowUp?: boolean;
 }) {
   const [runs, setRuns] = useState<CronRunLog[]>(initialRuns);
   const [selectedRunId, setSelectedRunId] = useState<string>(initialRuns[0]?.id || '');
@@ -331,6 +333,8 @@ export default function LLMDetailViewer({
     const errText = followUpErrors[cardKey];
     const isExpanded = expandedFollowUps[cardKey] ?? true;
 
+    if (!followUpText && !canRunFollowUp) return null;
+
     return (
       <div className="mt-3 pt-2.5 border-t border-slate-100">
         {!followUpText ? (
@@ -388,14 +392,16 @@ export default function LLMDetailViewer({
                     </>
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleAskWhyNotMentioned(item, engine, cardKey)}
-                  disabled={isLoading}
-                  className="text-[10px] text-[#6B4BC8] hover:underline font-medium cursor-pointer"
-                >
-                  {isLoading ? 'Refreshing...' : 'Re-ask'}
-                </button>
+                {canRunFollowUp && (
+                  <button
+                    type="button"
+                    onClick={() => handleAskWhyNotMentioned(item, engine, cardKey)}
+                    disabled={isLoading}
+                    className="text-[10px] text-[#6B4BC8] hover:underline font-medium cursor-pointer"
+                  >
+                    {isLoading ? 'Refreshing...' : 'Re-ask'}
+                  </button>
+                )}
               </div>
             </div>
 

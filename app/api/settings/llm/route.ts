@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/auth';
 import {
   getLLMBudgetConfig,
   saveLLMBudgetConfig,
@@ -8,50 +7,27 @@ import {
   LLMFrequency,
   PRESET_CONFIGS,
 } from '@/lib/ai-harness/settings';
-import {
-  getActiveClientId,
-  isSuperAdminEmail,
-  saveClientConfig,
-} from '@/lib/clients';
+import { getActiveClientId, saveClientConfig } from '@/lib/clients';
+import { canAccessClient, getSessionClientAccess } from '@/lib/client-auth';
 
 export const dynamic = 'force-dynamic';
 
-async function checkAdminAuth() {
-  const session = await auth();
-  if (!session?.user?.email) {
-    return {
-      authorized: false,
-      response: NextResponse.json({ error: 'Unauthorized: Please log in' }, { status: 401 }),
-    };
-  }
-  const email = session.user.email.toLowerCase().trim();
-  const role = (session.user as any).role;
-  const isAdmin =
-    role === 'SUPER_ADMIN' ||
-    role === 'ADMIN' ||
-    isSuperAdminEmail(email);
-
-  if (!isAdmin) {
-    return {
-      authorized: false,
-      response: NextResponse.json(
-        { error: 'Forbidden: Administrator role required to modify LLM settings' },
-        { status: 403 }
-      ),
-    };
-  }
-  return { authorized: true, session, email };
-}
-
 export async function GET(request: Request) {
-  const session = await auth();
-  if (!session?.user) {
+  const access = await getSessionClientAccess();
+  if (!access.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
     const { searchParams } = new URL(request.url);
     const clientId = await getActiveClientId(searchParams.get('clientId'));
+
+    if (!canAccessClient(access, clientId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: You do not have access to this client' },
+        { status: 403 }
+      );
+    }
 
     const [config, stateMap] = await Promise.all([
       getLLMBudgetConfig(clientId),
@@ -83,12 +59,28 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const authCheck = await checkAdminAuth();
-  if (!authCheck.authorized) return authCheck.response!;
+  const access = await getSessionClientAccess();
+  if (!access.authenticated) {
+    return NextResponse.json({ error: 'Unauthorized: Please log in' }, { status: 401 });
+  }
+  if (!access.isAdmin) {
+    return NextResponse.json(
+      { error: 'Forbidden: Administrator role required to modify LLM settings' },
+      { status: 403 }
+    );
+  }
 
   try {
     const body = await request.json();
     const clientId = await getActiveClientId(body.clientId);
+
+    if (!canAccessClient(access, clientId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: You do not have admin access to this client' },
+        { status: 403 }
+      );
+    }
+
     const preset = body.preset as LLMPreset | undefined;
 
     let nextConfig: any = {};
@@ -135,7 +127,7 @@ export async function POST(request: Request) {
       nextConfig.currentRegionIndex = Math.max(0, Math.floor(body.currentRegionIndex));
     }
 
-    const saved = await saveLLMBudgetConfig(nextConfig, authCheck.email, clientId);
+    const saved = await saveLLMBudgetConfig(nextConfig, access.email, clientId);
 
     // Also keep regional settings synced on client config if passed
     if (

@@ -1,24 +1,31 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/auth';
 import { fetchGA4AvailableEvents } from '@/lib/ga4-api';
-import { getActiveClientConfig } from '@/lib/clients';
+import { getActiveClientId, getClientConfig } from '@/lib/clients';
+import { canAccessClient, getSessionClientAccess } from '@/lib/client-auth';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
-  const session = await auth();
-  if (!session?.user) {
+  const access = await getSessionClientAccess();
+  if (!access.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
     const { searchParams } = new URL(request.url);
-    let propertyId = searchParams.get('propertyId') || '';
+    const clientId = await getActiveClientId(searchParams.get('clientId'));
 
-    if (!propertyId) {
-      const client = await getActiveClientConfig(searchParams.get('clientId'));
-      propertyId = client.ga4PropertyId;
+    if (!canAccessClient(access, clientId)) {
+      return NextResponse.json(
+        { events: [], error: 'Forbidden: You do not have access to this client' },
+        { status: 403 }
+      );
     }
+
+    const client = await getClientConfig(clientId);
+    const requestedPropertyId = searchParams.get('propertyId') || '';
+    const propertyId =
+      access.isSuperAdmin && requestedPropertyId ? requestedPropertyId : client.ga4PropertyId;
 
     if (!propertyId) {
       return NextResponse.json({

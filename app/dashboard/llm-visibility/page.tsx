@@ -13,12 +13,8 @@ import {
 import { resolveFilterParams } from '@/lib/filter-prefs';
 import LLMDetailViewer from '@/components/dashboard/LLMDetailViewer';
 import LLMQuestionAndRegionManager from '@/components/dashboard/LLMQuestionAndRegionManager';
-import { auth } from '@/auth';
-import {
-  DEFAULT_CLIENT_ID,
-  getActiveClientConfig,
-  isSuperAdminEmail,
-} from '@/lib/clients';
+import { DEFAULT_CLIENT_ID, getActiveClientConfig } from '@/lib/clients';
+import { getSessionClientAccess } from '@/lib/client-auth';
 import { getLLMBudgetConfig } from '@/lib/ai-harness/settings';
 import { Suspense } from 'react';
 
@@ -35,18 +31,14 @@ export default async function LLMVisibility({
     compare?: string;
   }>;
 }) {
-  const [resolvedParams, session, activeClient] = await Promise.all([
+  const [resolvedParams, access, activeClient] = await Promise.all([
     searchParams,
-    auth(),
+    getSessionClientAccess(),
     getActiveClientConfig(),
   ]);
 
-  const currentEmail = session?.user?.email?.toLowerCase().trim() || '';
-  const currentRole = (session?.user as any)?.role || 'ANALYST';
-  const isAdmin =
-    currentRole === 'SUPER_ADMIN' ||
-    currentRole === 'ADMIN' ||
-    isSuperAdminEmail(currentEmail);
+  const isAdmin = access.isAdmin;
+  const canRunFollowUp = access.canRunInteractiveAI;
 
   const llmConfig = await getLLMBudgetConfig(activeClient.id);
 
@@ -239,6 +231,7 @@ export default async function LLMVisibility({
         runs={cronRunLogs}
         clientId={activeClient.id}
         clientName={activeClient.name}
+        canRunFollowUp={canRunFollowUp}
       />
 
       {/* Questions Manager, Regional Rotation Queue & AI Question Recommender */}

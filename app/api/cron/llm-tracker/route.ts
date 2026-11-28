@@ -23,22 +23,36 @@ import {
   getScopedDocId,
   saveClientConfig,
 } from '@/lib/clients';
+import { canAccessClient, getSessionClientAccess } from '@/lib/client-auth';
 
 export const maxDuration = 60; // 60 seconds serverless maximum
 
 export async function GET(request: Request) {
-  // Validate authorization (cron secret) to prevent unauthorized triggering
-  const authHeader = request.headers.get('authorization');
-  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
   const { searchParams } = new URL(request.url);
   const isDryRun = searchParams.get('dryRun') === 'true';
   const isForceRun = searchParams.get('force') === 'true';
   const requestedClientId = searchParams.get('clientId');
 
   const clientId = await getActiveClientId(requestedClientId);
+
+  // Authorize either automated cron (Bearer CRON_SECRET) OR an authenticated Admin with access to clientId
+  const authHeader = request.headers.get('authorization');
+  const hasValidCronSecret =
+    Boolean(process.env.CRON_SECRET) && authHeader === `Bearer ${process.env.CRON_SECRET}`;
+
+  if (!hasValidCronSecret) {
+    const access = await getSessionClientAccess();
+    if (!access.authenticated) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!access.isAdmin || !canAccessClient(access, clientId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Administrator access to this client is required to trigger an LLM run' },
+        { status: 403 }
+      );
+    }
+  }
+
   const client = await getClientConfig(clientId);
 
   const startTime = new Date();

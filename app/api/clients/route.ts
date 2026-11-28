@@ -1,78 +1,33 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { auth } from '@/auth';
 import { adminDb } from '@/lib/firebase-admin';
 import {
   ACTIVE_CLIENT_COOKIE,
-  ClientConfig,
   DEFAULT_CLIENT_ID,
   getActiveClientId,
   getAllClients,
   getClientConfig,
-  isSuperAdminEmail,
   normalizeClientConfig,
   saveClientConfig,
 } from '@/lib/clients';
+import { canAccessClient, getSessionClientAccess } from '@/lib/client-auth';
 
 export const dynamic = 'force-dynamic';
 
-async function getSessionPermissions() {
-  const session = await auth();
-  if (!session?.user?.email) {
-    return {
-      authenticated: false,
-      email: '',
-      role: 'VIEWER',
-      isSuperAdmin: false,
-      isAdmin: false,
-      allowedClientIds: [] as string[],
-    };
-  }
-
-  const email = session.user.email.toLowerCase().trim();
-  const role = ((session.user as any).role || 'ANALYST') as string;
-  const isSuperAdmin = isSuperAdminEmail(email) || role === 'SUPER_ADMIN';
-  const isAdmin = isSuperAdmin || role === 'ADMIN';
-
-  let allowedClientIds: string[] = [];
-  if (!isSuperAdmin && adminDb && adminDb.collection) {
-    try {
-      const snap = await adminDb.collection('users').where('email', '==', email).limit(1).get();
-      if (!snap.empty) {
-        const d = snap.docs[0].data();
-        if (Array.isArray(d.clientIds) && d.clientIds.length > 0) {
-          allowedClientIds = d.clientIds;
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  return {
-    authenticated: true,
-    email,
-    role: isSuperAdmin ? 'SUPER_ADMIN' : role,
-    isSuperAdmin,
-    isAdmin,
-    allowedClientIds,
-  };
-}
-
 export async function GET() {
-  const perms = await getSessionPermissions();
-  if (!perms.authenticated) {
+  const access = await getSessionClientAccess();
+  if (!access.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   const allClients = await getAllClients();
-  const visibleClients = perms.isSuperAdmin || perms.allowedClientIds.length === 0
+  const visibleClients = access.isSuperAdmin || access.allowedClientIds === null
     ? allClients
-    : allClients.filter(c => perms.allowedClientIds.includes(c.id));
+    : allClients.filter(c => access.allowedClientIds!.includes(c.id));
 
-  const activeClientId = await getActiveClientId();
+  const cookieClientId = await getActiveClientId();
   const activeClient =
-    visibleClients.find(c => c.id === activeClientId) ||
+    visibleClients.find(c => c.id === cookieClientId) ||
     visibleClients[0] ||
     allClients[0];
 
@@ -80,25 +35,32 @@ export async function GET() {
     clients: visibleClients,
     activeClientId: activeClient.id,
     activeClient,
-    isSuperAdmin: perms.isSuperAdmin,
-    isAdmin: perms.isAdmin,
+    isSuperAdmin: access.isSuperAdmin,
+    isAdmin: access.isAdmin,
     serviceAccountEmail: process.env.FIREBASE_CLIENT_EMAIL || null,
   });
 }
 
 // POST: Create a new client (Super Admin only) OR switch active client
 export async function POST(request: Request) {
-  const perms = await getSessionPermissions();
-  if (!perms.authenticated) {
+  const access = await getSessionClientAccess();
+  if (!access.authenticated) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
     const body = await request.json();
 
-    // Action 1: Switch active client cookie
+    // Action 1: Switch active client cookie (enforces user's allowedClientIds)
     if (body.action === 'switch' && body.clientId) {
       const targetId = String(body.clientId).trim();
+      if (!canAccessClient(access, targetId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: You do not have access to this client' },
+          { status: 403 }
+        );
+      }
+
       const cookieStore = await cookies();
       cookieStore.set(ACTIVE_CLIENT_COOKIE, targetId, {
         path: '/',
@@ -110,7 +72,7 @@ export async function POST(request: Request) {
     }
 
     // Action 2: Create a new client (requires SUPER_ADMIN)
-    if (!perms.isSuperAdmin) {
+    if (!access.isSuperAdmin) {
       return NextResponse.json(
         { error: 'Forbidden: Super Admin privileges required to create a new client' },
         { status: 403 }
@@ -164,8 +126,8 @@ export async function POST(request: Request) {
 
 // PATCH: Update an existing client's configuration, questions, regions, or GA4 lead events
 export async function PATCH(request: Request) {
-  const perms = await getSessionPermissions();
-  if (!perms.authenticated || !perms.isAdmin) {
+  const access = await getSessionClientAccess();
+  if (!access.authenticated || !access.isAdmin) {
     return NextResponse.json(
       { error: 'Forbidden: Administrator role required to modify client configuration' },
       { status: 403 }
@@ -176,11 +138,7 @@ export async function PATCH(request: Request) {
     const body = await request.json();
     const targetId = await getActiveClientId(body.id || body.clientId);
 
-    if (
-      !perms.isSuperAdmin &&
-      perms.allowedClientIds.length > 0 &&
-      !perms.allowedClientIds.includes(targetId)
-    ) {
+    if (!canAccessClient(access, targetId)) {
       return NextResponse.json(
         { error: 'Forbidden: You do not have admin access to this client' },
         { status: 403 }
@@ -202,8 +160,8 @@ export async function PATCH(request: Request) {
 
 // DELETE: Delete a client (Super Admin only, cannot delete default kids-dentist)
 export async function DELETE(request: Request) {
-  const perms = await getSessionPermissions();
-  if (!perms.authenticated || !perms.isSuperAdmin) {
+  const access = await getSessionClientAccess();
+  if (!access.authenticated || !access.isSuperAdmin) {
     return NextResponse.json(
       { error: 'Forbidden: Super Admin privileges required to delete a client' },
       { status: 403 }

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/auth';
 import { getActiveClientId, getClientConfig } from '@/lib/clients';
+import { canAccessClient, getSessionClientAccess } from '@/lib/client-auth';
 import { geminiEngine } from '@/lib/ai-harness/engines/gemini';
 import { openaiEngine } from '@/lib/ai-harness/engines/openai';
 import { claudeEngine } from '@/lib/ai-harness/engines/claude';
@@ -16,14 +16,28 @@ export interface RecommendedQuestionItem {
 }
 
 export async function POST(request: Request) {
-  const session = await auth();
-  if (!session?.user) {
+  const access = await getSessionClientAccess();
+  if (!access.authenticated) {
     return NextResponse.json({ error: 'Unauthorized: Please log in' }, { status: 401 });
+  }
+  if (!access.isAdmin) {
+    return NextResponse.json(
+      { error: 'Forbidden: Administrator role required to generate recommended questions' },
+      { status: 403 }
+    );
   }
 
   try {
     const body = await request.json().catch(() => ({}));
     const clientId = await getActiveClientId(body.clientId);
+
+    if (!canAccessClient(access, clientId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: You do not have admin access to this client' },
+        { status: 403 }
+      );
+    }
+
     const client = await getClientConfig(clientId);
     const customHint = (body.customHint || '').trim();
 

@@ -362,7 +362,20 @@ export async function getActiveClientId(explicitClientId?: string | null): Promi
 }
 
 export async function getActiveClientConfig(explicitClientId?: string | null): Promise<ClientConfig> {
-  const clientId = await getActiveClientId(explicitClientId);
+  let clientId = await getActiveClientId(explicitClientId);
+
+  try {
+    const { getSessionClientAccess, canAccessClient } = await import('./client-auth');
+    const access = await getSessionClientAccess();
+    if (access.authenticated && !canAccessClient(access, clientId)) {
+      if (access.allowedClientIds && access.allowedClientIds.length > 0) {
+        clientId = access.allowedClientIds[0];
+      }
+    }
+  } catch {
+    // Ignore outside Next.js request context (e.g. CLI scripts)
+  }
+
   return getClientConfig(clientId);
 }
 
