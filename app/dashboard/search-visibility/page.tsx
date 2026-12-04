@@ -74,6 +74,7 @@ export default async function SearchVisibility({
   const totalClicks = gscResult.totals?.clicks || 0;
   const totalImpressions = gscResult.totals?.impressions || 0;
   const exportPrefix = activeClient.name.replace(/[^a-zA-Z0-9]+/g, '_');
+  const serviceAccountEmail = process.env.FIREBASE_CLIENT_EMAIL || '';
 
   return (
     <div id="dashboard-content" className="space-y-4 sm:space-y-6">
@@ -93,6 +94,25 @@ export default async function SearchVisibility({
           <ExportControls data={chartData} filename={`${exportPrefix}_Search_Visibility`} />
         </div>
       </div>
+
+      {'error' in gscResult && gscResult.error && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs sm:text-sm text-amber-900 space-y-1">
+          <div className="font-bold">
+            Google Search Console Connection Notice (Site URL: {siteUrl || 'None'})
+          </div>
+          <p className="text-amber-800">{gscResult.error}</p>
+          {serviceAccountEmail && (
+            <p className="text-amber-800 pt-1">
+              Make sure <strong>Full</strong> or <strong>Restricted</strong> access is granted in{' '}
+              <strong>Google Search Console → Settings → Users and permissions</strong> to:{' '}
+              <code className="bg-white px-1.5 py-0.5 rounded border border-amber-300 font-mono text-[11px]">
+                {serviceAccountEmail}
+              </code>
+              , and confirm the <strong>Search Console Site URL</strong> matches the exact property type in GSC (<code>sc-domain:example.com</code> for Domain properties, or <code>https://example.com/</code> for URL-prefix properties).
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6">
         <StatCard title="Google Search Avg Position" value={avgGoogleRank} change={0} />
